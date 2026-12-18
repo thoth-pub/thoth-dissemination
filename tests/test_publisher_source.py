@@ -294,7 +294,7 @@ class TestPlatformClassification(unittest.TestCase):
         self.assertEqual(
             tuple(
                 destination.api_platform for destination in DESTINATIONS),
-            PINNED_DISTRIBUTION_PLATFORMS,
+            PINNED_DISTRIBUTION_PLATFORMS + ('OAI_PMH',),
         )
 
     def test_classification_has_no_wildcard_or_fallback_entry(self):
@@ -1213,18 +1213,144 @@ class TestBE05PlatformOptionContract(unittest.TestCase):
     def test_contract_error_names_both_pins(self):
         error = PlatformOptionContractError(
             validate_platform_options(be05_options()[1:]))
-        self.assertIn('v1.7.0 or BE-05 contract', str(error))
+        self.assertIn('v1.7.0, BE-05 or OAI-01 contract', str(error))
 
     def test_enum_inventory_and_retired_classification_are_unchanged(self):
         self.assertEqual(
             [destination.api_platform for destination in DESTINATIONS],
-            list(PINNED_DISTRIBUTION_PLATFORMS))
+            list(PINNED_DISTRIBUTION_PLATFORMS) + ['OAI_PMH'])
         for retired in BE05_HIDDEN_PLATFORMS:
             with self.subTest(retired=retired):
                 self.assertEqual(
                     publisher_source.destination_for_api_platform(
                         retired).classification,
                     'deprecated')
+
+
+# The 15-row list of OAI-01 (thoth-pub/thoth#1165, ADR-0004 amendment 1),
+# transcribed independently of `publisher_source`: the enum loses
+# ScienceOpen, CUL and Figshare and gains OAI_PMH as its last value.
+OAI01_PLATFORM_OPTIONS = (
+    ('INTERNET_ARCHIVE', 'Internet Archive', None, 'AUTOMATIC_PUSH', True),
+    ('OAPEN', 'OAPEN', 'OAPEN_DOAB', 'AUTOMATIC_PUSH', True),
+    ('DOAB', 'DOAB', 'OAPEN_DOAB', 'AUTOMATIC_PUSH', True),
+    ('CROSSREF', 'Crossref', None, 'AUTOMATIC_PUSH', True),
+    ('ZENODO', 'Zenodo', None, 'AUTOMATIC_PUSH', True),
+    ('PROJECT_MUSE', 'Project MUSE', None, 'AUTOMATIC_PUSH', True),
+    ('JSTOR', 'JSTOR', None, 'AUTOMATIC_PUSH', True),
+    ('EBSCO_HOST', 'EBSCOHost', None, 'AUTOMATIC_PUSH', True),
+    ('PROQUEST_EBOOK_CENTRAL', 'ProQuest Ebook Central', None,
+     'AUTOMATIC_PUSH', True),
+    ('GOOGLE_PLAY', 'Google Play Books', None, 'AUTOMATIC_PUSH', True),
+    ('BKCI', 'Book Citation Index', None, 'AUTOMATIC_PUSH', True),
+    ('OCLC_KB', 'OCLC Knowledge Base', None, 'PULL_FEED', True),
+    ('EX_LIBRIS_KB', 'Ex Libris Knowledge Base', None, 'PULL_FEED', True),
+    ('JISC_NBK', 'Jisc NBK', None, 'AUTOMATIC_PUSH', False),
+    ('OAI_PMH', 'OAI-PMH', None, 'PULL_FEED', True),
+)
+
+
+def oai01_options():
+    """Render the OAI-01 contract as a live-shaped API response."""
+    return [
+        {
+            'platform': platform,
+            'displayLabel': display_label,
+            'linkedGroup': linked_group,
+            'backCatalogueBehaviour': back_catalogue_behaviour,
+            'assignable': assignable,
+        }
+        for (platform, display_label, linked_group,
+             back_catalogue_behaviour, assignable) in OAI01_PLATFORM_OPTIONS
+    ]
+
+
+class TestOAI01PlatformOptionContract(unittest.TestCase):
+    """The OAI-01 list is accepted beside the v1.7.0 and BE-05 ones."""
+
+    def issues(self, options):
+        return [
+            (issue['issue'], issue['platform'])
+            for issue in validate_platform_options(options)]
+
+    def test_oai01_pin_matches_the_upstream_descriptors(self):
+        self.assertEqual(
+            expected_platform_options(oai01=True), oai01_options())
+        self.assertEqual(len(expected_platform_options(oai01=True)), 15)
+
+    def test_earlier_pins_do_not_gain_oai_pmh(self):
+        self.assertEqual(expected_platform_options(), pinned_options())
+        self.assertEqual(expected_platform_options(be05=True), be05_options())
+
+    def test_all_three_lists_are_compatible(self):
+        for options in (pinned_options(), be05_options(), oai01_options()):
+            self.assertEqual(self.issues(options), [])
+
+    def test_oai_pmh_beside_a_removed_platform_is_incompatible(self):
+        for removed in ('SCIENCE_OPEN', 'CAMBRIDGE_UNIVERSITY_LIBRARY',
+                        'FIGSHARE'):
+            with self.subTest(removed=removed):
+                row = [
+                    option for option in pinned_options()
+                    if option['platform'] == removed]
+                self.assertEqual(
+                    self.issues(oai01_options() + row),
+                    [('platform_option_unknown_platform', removed)])
+
+    def test_earlier_lists_with_oai_pmh_added_are_incompatible(self):
+        oai_pmh = oai01_options()[-1:]
+        self.assertEqual(
+            self.issues(be05_options() + oai_pmh),
+            [('platform_option_unknown_platform', 'SCIENCE_OPEN')])
+        self.assertEqual(
+            sorted(self.issues(pinned_options() + oai_pmh)),
+            [('platform_option_unknown_platform',
+              'CAMBRIDGE_UNIVERSITY_LIBRARY'),
+             ('platform_option_unknown_platform', 'FIGSHARE'),
+             ('platform_option_unknown_platform', 'SCIENCE_OPEN')])
+
+    def test_be05_list_without_science_open_is_incompatible(self):
+        # Dropping ScienceOpen without adding OAI_PMH is no pinned list.
+        self.assertEqual(
+            self.issues(oai01_options()[:-1]),
+            [('platform_option_missing_platform', 'SCIENCE_OPEN')])
+
+    def test_oai01_list_missing_another_platform_is_incompatible(self):
+        options = [
+            option for option in oai01_options()
+            if option['platform'] != 'ZENODO']
+        self.assertEqual(
+            self.issues(options),
+            [('platform_option_missing_platform', 'ZENODO')])
+
+    def test_oai_pmh_descriptor_drift_and_order_are_checked(self):
+        options = oai01_options()
+        options[-1] = dict(options[-1], backCatalogueBehaviour='AUTOMATIC_PUSH')
+        self.assertEqual(
+            self.issues(options),
+            [('platform_option_back_catalogue_behaviour_mismatch',
+              'OAI_PMH')])
+        reordered = oai01_options()
+        reordered.insert(0, reordered.pop())
+        self.assertEqual(
+            self.issues(reordered),
+            [('platform_option_order_mismatch', None)])
+
+    def test_oai_pmh_is_a_pull_feed_with_no_pathway(self):
+        destination = publisher_source.destination_for_api_platform('OAI_PMH')
+        self.assertEqual(destination.classification, 'pull_feed')
+        self.assertIsNone(destination.dissemination_platform)
+        self.assertFalse(destination.supports_publisher_discovery)
+        self.assertNotIn('OAI_PMH', DISSEMINATION_PLATFORMS)
+
+    def test_discovery_mappings_are_unchanged(self):
+        # Every automated pathway still maps to platforms of the OAI-01 list.
+        listed = {option['platform'] for option in oai01_options()}
+        for platform in DISSEMINATION_PLATFORMS:
+            if publisher_source.supports_publisher_discovery(platform):
+                with self.subTest(platform=platform):
+                    self.assertTrue(
+                        set(api_platforms_for(platform)).issubset(listed))
 
 
 class TestPlatformOptionValidation(unittest.TestCase):

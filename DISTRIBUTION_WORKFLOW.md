@@ -343,7 +343,8 @@ authorized repository-configuration action; merging this source cannot make
 
 ### Platform mapping
 
-The 17 pinned upstream `DistributionPlatform` values are classified
+The 17 pinned upstream `DistributionPlatform` values of Thoth v1.7.0, and the
+`OAI_PMH` value that OAI-01 adds, are classified
 exhaustively, with no wildcard, `OTHER` or nearest-match fallback. An
 unrecognised upstream platform is a contract incompatibility and fails closed.
 OAPEN and DOAB are queried and reconciled as two upstream platforms but
@@ -351,7 +352,9 @@ projected onto the single existing OAPEN/DOAB execution adapter; a
 disagreement between their publisher sets is an error, never a silent union.
 `CAMBRIDGE_UNIVERSITY_LIBRARY` and `FIGSHARE` are classified `deprecated`:
 they stay known, and keep their pinned option descriptors, but have no
-execution pathway (#101).
+execution pathway (#101). `OAI_PMH` is Thoth's own OAI-PMH repository and is
+classified `pull_feed`: harvesters pull from it and nothing here uploads to
+it.
 
 ### Platform-option contract validation
 
@@ -365,13 +368,17 @@ inventory declares binding, and each pinned `displayLabel`, `linkedGroup`,
 contract data only; no execution mapping is ever inferred from it, and this
 check does not replace the local dissemination platform mapping above.
 
-Two inventories are accepted (DIS-03B, #158). A response with a
+Three inventories are accepted (DIS-03B, #158, and OAI-01). A response with
+an `OAI_PMH` row must match the 15-row list of OAI-01
+(`thoth-pub/thoth#1165`): the BE-05 list below without `SCIENCE_OPEN`,
+followed by `OAI_PMH`. Otherwise, a response with a
 `CAMBRIDGE_UNIVERSITY_LIBRARY` or `FIGSHARE` row must match the Thoth v1.7.0
 list of all 17 rows. Any other response must match the 15-row list that BE-05
 (`thoth-pub/thoth#840`) specifies: the same rows without those two, with
 `JISC_NBK` still not assignable. So BE-05 can deploy without a further
 dissemination release, and a response that drops only one of the two retired
-rows still fails.
+rows still fails. Likewise OAI-01 can deploy at any time, and a response that
+mixes the lists (for example `OAI_PMH` beside `SCIENCE_OPEN`) fails.
 
 An unreadable or incompatible option surface is never treated as compatible.
 In `compare` it becomes deterministic `contractIssues` with comparison status
