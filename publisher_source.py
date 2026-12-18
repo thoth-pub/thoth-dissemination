@@ -94,6 +94,14 @@ PLATFORM_OPTION_FIELDS = (
 # the option list has 15 rows while the enum keeps all 17 (DIS-03B, #158).
 BE05_HIDDEN_OPTION_PLATFORMS = ('CAMBRIDGE_UNIVERSITY_LIBRARY', 'FIGSHARE')
 
+# OAI-01 (`thoth-pub/thoth#1165`, ADR-0004 amendment 1) removes ScienceOpen,
+# CUL and Figshare from the upstream enum itself and adds `OAI_PMH` as its
+# last value, so the option list has 15 rows again: the BE-05 list without
+# `SCIENCE_OPEN`, followed by `OAI_PMH`.
+OAI01_ADDED_PLATFORM = 'OAI_PMH'
+OAI01_REMOVED_PLATFORMS = (
+    'SCIENCE_OPEN', 'CAMBRIDGE_UNIVERSITY_LIBRARY', 'FIGSHARE')
+
 DETAIL_LENGTH_LIMIT = 300
 SUMMARY_PUBLISHER_LIMIT = 10
 PLATFORM_OPTION_ISSUE_SUMMARY_LIMIT = 3
@@ -132,7 +140,7 @@ class PlatformOptionContractError(PublisherDiscoveryError):
             shown.append('(+{} more)'.format(remainder))
         super().__init__(
             'Publisher Services platform-option contract is incompatible '
-            'with the pinned Thoth v1.7.0 or BE-05 contract: {}'.format(
+            'with the pinned Thoth v1.7.0, BE-05 or OAI-01 contract: {}'.format(
                 '; '.join(shown)))
         self.issues = issues
 
@@ -173,7 +181,8 @@ class _Destination:
 
 # Exhaustive classification of the 17 pinned `DistributionPlatform` values of
 # thoth-pub/thoth v1.7.0 (commit 40e9c06d4ab76217c3ef277dd539d3b5580e2bb8),
-# together with the pinned `distributionPlatformOptions` descriptor of each.
+# followed by the one value OAI-01 adds (`OAI_PMH`), together with the pinned
+# `distributionPlatformOptions` descriptor of each.
 # The order is the canonical upstream declaration order, which the upstream
 # inventory declares binding for `distributionPlatformOptions`. There is
 # deliberately no wildcard, `OTHER` or nearest-match entry: an upstream
@@ -233,6 +242,12 @@ DESTINATIONS = (
     _Destination(
         'JISC_NBK', CLASSIFICATION_INACTIVE, display_label='Jisc NBK',
         assignable=False),
+    # Thoth's own OAI-PMH repository: harvesters pull from it, and this
+    # repository never uploads to it.
+    _Destination(
+        OAI01_ADDED_PLATFORM, CLASSIFICATION_PULL_FEED,
+        display_label='OAI-PMH',
+        back_catalogue_behaviour=BACK_CATALOGUE_PULL_FEED),
 )
 
 DESTINATIONS_BY_API_PLATFORM = {
@@ -310,15 +325,22 @@ def destination_for_api_platform(api_platform):
     return destination
 
 
-def expected_platform_options(be05=False):
+def expected_platform_options(be05=False, oai01=False):
     """
     Return a pinned `distributionPlatformOptions` contract.
 
     By default this is the v1.7.0 list of all 17 rows. With `be05`, it is the
-    BE-05 list, which omits only the retired CUL and Figshare rows. The rows
-    are in the canonical upstream declaration order, which both contracts
-    declare binding.
+    BE-05 list, which omits only the retired CUL and Figshare rows. With
+    `oai01`, it is the OAI-01 list: the BE-05 list without ScienceOpen,
+    followed by `OAI_PMH`. The rows are in the canonical upstream declaration
+    order, which every contract declares binding.
     """
+    if oai01:
+        hidden = OAI01_REMOVED_PLATFORMS
+    elif be05:
+        hidden = BE05_HIDDEN_OPTION_PLATFORMS + (OAI01_ADDED_PLATFORM,)
+    else:
+        hidden = (OAI01_ADDED_PLATFORM,)
     return [
         {
             'platform': destination.api_platform,
@@ -328,21 +350,32 @@ def expected_platform_options(be05=False):
             'assignable': destination.assignable,
         }
         for destination in DESTINATIONS
-        if not (be05 and destination.api_platform in BE05_HIDDEN_OPTION_PLATFORMS)
+        if destination.api_platform not in hidden
     ]
 
 
-def _returns_be05_shape(options):
-    """
-    Whether a response is held to the BE-05 list rather than the v1.7.0 one.
+def _returned_platforms(options):
+    return {
+        option.get('platform') for option in options
+        if isinstance(option, dict)
+        and isinstance(option.get('platform'), str)}
 
-    A response that carries either retired row is held to the full v1.7.0
-    list, so omitting only one of them is still a missing platform.
+
+def _pinned_contract_for(options):
     """
-    return not any(
-        isinstance(option, dict)
-        and option.get('platform') in BE05_HIDDEN_OPTION_PLATFORMS
-        for option in options)
+    The one pinned list a response is held to.
+
+    A response that carries an `OAI_PMH` row is held to the OAI-01 list, so a
+    retired row beside it is an unknown platform. Otherwise a response that
+    carries either the CUL or the Figshare row is held to the full v1.7.0
+    list, so omitting only one of them is still a missing platform; any other
+    response is held to the BE-05 list.
+    """
+    returned = _returned_platforms(options)
+    if OAI01_ADDED_PLATFORM in returned:
+        return expected_platform_options(oai01=True)
+    return expected_platform_options(
+        be05=not returned.intersection(BE05_HIDDEN_OPTION_PLATFORMS))
 
 
 def _platform_option_issue(issue, platform, detail):
@@ -380,9 +413,11 @@ def _platform_option_descriptor_issues(platform, option, pinned):
 def validate_platform_options(options):
     """
     Validate one live `distributionPlatformOptions` response against the
-    pinned v1.7.0 or BE-05 contract and return deterministic contract issues.
+    pinned v1.7.0, BE-05 or OAI-01 contract and return deterministic contract
+    issues.
 
-    An empty result means the running API is compatible. A response with a
+    An empty result means the running API is compatible. A response with an
+    `OAI_PMH` row must match the OAI-01 list exactly; otherwise one with a
     CUL or Figshare row must match the v1.7.0 list exactly, and any other
     response must match the BE-05 list exactly. The check covers
     structural usability, the exact platform inventory, duplicates, unknown
@@ -398,8 +433,7 @@ def validate_platform_options(options):
 
     pinned = {
         option['platform']: option
-        for option in expected_platform_options(
-            be05=_returns_be05_shape(options))}
+        for option in _pinned_contract_for(options)}
     seen = {}
     received_order = []
     issues = []

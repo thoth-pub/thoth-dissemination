@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+  - Publisher discovery in `compare` and `api` mode now also accepts the `distributionPlatformOptions` list of Thoth OAI-01 (thoth-pub/thoth#1165): no ScienceOpen, CUL or Figshare, and a new `OAI_PMH` platform, classified as a pull feed with no upload pathway. The earlier lists are still accepted, so this can be released before Thoth.
+
 ### Removed
   - The hourly `distribution-job-worker` workflow, the durable-job worker and its Crossref runner, which consumed the unused BE-04 distribution-job API of Thoth (#162). No other workflow or dissemination path changes.
 
